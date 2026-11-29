@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>阅读铃主持台</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow" id="eyebrow">剧本杀 · 主持台</div>
+      <h1 id="actHeading">第 1 幕</h1>
+      <div class="act-title" id="actTitle"></div>
+    </div>
+    <span class="conn" id="conn">连线中</span>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <div id="hostUi" hidden style="display:flex;flex-direction:column;gap:20px">
+    <div class="panel">
+      <div class="tally">
+        <div class="num" id="tallyNum">0<span> / 0</span></div>
+        <div id="tallyText" class="hint" style="text-align:right">等待玩家加入</div>
+      </div>
+      <div class="bar"><i id="tallyBar"></i></div>
+      <ul class="roster" id="roster"></ul>
+    </div>
+
+    <div class="panel">
+      <div class="field">
+        <label for="nextTitle">下一幕的标题（选填）</label>
+        <input type="text" id="nextTitle" maxlength="30" placeholder="例如：午夜的书房">
+      </div>
+      <button type="button" class="btn btn-wax" id="resetBtn">新的一幕：重置状态</button>
+      <div class="confirm" id="confirmBox" hidden>
+        <div>进入 <strong id="confirmAct">第 2 幕</strong>，所有玩家会回到「阅读中」。</div>
+        <div class="row">
+          <button type="button" class="btn btn-wax" id="confirmYes">确定，开始新的一幕</button>
+          <button type="button" class="btn btn-ghost" id="confirmNo">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="small">玩家扫码，或在首页输入房号</div>
+      <div class="code-big" id="codeBig"></div>
+      <div class="qr" id="qr"></div>
+      <div class="copy-row">
+        <input type="text" id="playerLink" readonly aria-label="玩家链接">
+        <button type="button" class="btn btn-ghost" id="copyPlayer">复制</button>
+      </div>
+      <details>
+        <summary>主持人链接（换手机或电脑时用，别给玩家）</summary>
+        <div class="copy-row" style="margin-top:10px">
+          <input type="text" id="hostLink" readonly aria-label="主持人链接">
+          <button type="button" class="btn btn-ghost" id="copyHost">复制</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <button type="button" class="btn btn-ghost" id="newGameBtn">换新剧本：清空名单，从第 1 幕开始</button>
+      <div class="confirm" id="newGameBox" hidden>
+        <div>所有玩家都会从名单移除，回到第 1 幕。房号不变。</div>
+        <div class="row">
+          <button type="button" class="btn btn-wax" id="newGameYes">确定清空</button>
+          <button type="button" class="btn btn-ghost" id="newGameNo">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module">
+import { $, el, toast, hhmm, store, roomFromUrl, siteUrl, connect, connectError, notice, strong } from "./app.js";
+import { ref, get, set, update, remove, onValue, qrcode } from "./vendor/lib.js";
+
+const code = roomFromUrl();
+const S = { db: null, uid: null, act: 1, title: "", players: {}, presence: {}, connected: false };
+let prevRead = null;
+let playersLoaded = false;
+
+// chime: browsers allow sound only after a tap on the page
+let audio = null;
+document.addEventListener("pointerdown", () => {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume && audio.resume(); } catch (e) {}
+});
+function chime() {
+  if (!audio) return;
+  try {
+    const t = audio.currentTime;
+    [880, 1320].forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = f; o.type = "sine";
+      g.gain.setValueAtTime(0.0001, t + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.2, t + i * 0.12 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.6);
+      o.connect(g).connect(audio.destination); o.start(t + i * 0.12); o.stop(t + i * 0.12 + 0.65);
+    });
+  } catch (e) {}
+}
+
+function playerList() {
+  return Object.entries(S.players).map(([id, p]) => Object.assign({ id }, p)).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+}
+
+function render(fresh) {
+  $("actHeading").textContent = "第 " + S.act + " 幕";
+  $("actTitle").textContent = S.title || "";
+  const c = $("conn"); c.textContent = S.connected ? "已连线" : "重新连线中…"; c.classList.toggle("on", S.connected);
+  const list = playerList();
+  const readCount = list.filter((p) => p.readAct === S.act).length;
+  const total = list.length;
+  $("tallyNum").textContent = ""; $("tallyNum").append(String(readCount), el("span", " / " + total));
+  $("tallyBar").style.width = total ? (readCount / total * 100) + "%" : "0";
+  const tt = $("tallyText"); tt.className = "hint";
+  if (!total) tt.textContent = "等待玩家加入";
+  else if (readCount === total) { tt.textContent = "全员读完了"; tt.className = "hint all-done"; }
+  else tt.textContent = "还有 " + (total - readCount) + " 位在阅读";
+  const ul = $("roster"); ul.textContent = "";
+  if (!total) ul.append(el("li", "玩家扫下方的二维码、填上角色名称后，就会出现在这里。", "empty"));
+  for (const p of list) {
+    const li = el("li"); if (fresh && fresh.has(p.id)) li.classList.add("fresh");
+    const online = !!S.presence[p.id];
+    const dot = el("span", null, "dot" + (online ? " on" : "")); dot.title = online ? "在线" : "离线";
+    const isRead = p.readAct === S.act;
+    const chip = el("span", isRead ? "已读完 " + hhmm(p.readAt) : "阅读中", "chip " + (isRead ? "read" : "reading"));
+    const x = el("button", "×", "x"); x.type = "button"; x.title = "从名单移除"; x.setAttribute("aria-label", "移除 " + p.name);
+    x.onclick = () => remove(ref(S.db, "rooms/" + code + "/players/" + p.id)).then(() => toast("已移除 " + p.name)).catch(() => toast("无法移除"));
+    li.append(dot, el("div", p.name, "who"), chip, x); ul.append(li);
+  }
+  $("confirmAct").textContent = "第 " + (S.act + 1) + " 幕";
+}
+
+function onPlayers(players) {
+  S.players = players || {};
+  const list = playerList();
+  const nowRead = new Set(list.filter((p) => p.readAct === S.act).map((p) => p.id + ":" + p.readAct));
+  const fresh = new Set();
+  if (prevRead && playersLoaded) {
+    for (const p of list) if (p.readAct === S.act && !prevRead.has(p.id + ":" + p.readAct)) fresh.add(p.id);
+    if (fresh.size) {
+      const names = list.filter((p) => fresh.has(p.id)).map((p) => p.name);
+      const all = list.length && list.every((p) => p.readAct === S.act);
+      toast(names.join("、") + " 读完了" + (all ? "，全员到齐" : ""));
+      chime();
+    }
+  }
+  prevRead = nowRead;
+  render(fresh);
+}
+
+function copy(inputId) {
+  const input = $(inputId);
+  const done = () => toast("已复制");
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value).then(done, () => { input.select(); });
+  else { input.select(); try { document.execCommand("copy"); done(); } catch (e) {} }
+}
+$("copyPlayer").onclick = () => copy("playerLink");
+$("copyHost").onclick = () => copy("hostLink");
+
+$("resetBtn").onclick = () => { $("confirmBox").hidden = false; $("resetBtn").hidden = true; };
+$("confirmNo").onclick = () => { $("confirmBox").hidden = true; $("resetBtn").hidden = false; };
+$("confirmYes").onclick = async () => {
+  $("confirmYes").disabled = true;
+  const next = S.act + 1;
+  try {
+    await set(ref(S.db, "rooms/" + code + "/state"), { act: next, title: $("nextTitle").value.trim(), updatedAt: Date.now() });
+    $("nextTitle").value = "";
+    toast("第 " + next + " 幕开始，所有人已重置");
+  } catch (e) { toast("重置失败，请再试一次"); }
+  $("confirmYes").disabled = false; $("confirmBox").hidden = true; $("resetBtn").hidden = false;
+};
+
+$("newGameBtn").onclick = () => { $("newGameBox").hidden = false; $("newGameBtn").hidden = true; };
+$("newGameNo").onclick = () => { $("newGameBox").hidden = true; $("newGameBtn").hidden = false; };
+$("newGameYes").onclick = async () => {
+  const changes = { state: { act: 1, title: "", updatedAt: Date.now() } };
+  for (const id of Object.keys(S.players)) changes["players/" + id] = null;
+  try { await update(ref(S.db, "rooms/" + code), changes); prevRead = null; toast("已清空，从第 1 幕开始"); }
+  catch (e) { toast("清空失败，请再试一次"); }
+  $("newGameBox").hidden = true; $("newGameBtn").hidden = false;
+};
+
+async function main() {
+  if (!code) {
+    $("conn").hidden = true;
+    const a = document.createElement("a"); a.href = "index.html"; a.textContent = "回首页开新房间";
+    notice([strong("找不到房号。"), " 请", a, "。"]);
+    return;
+  }
+  $("eyebrow").textContent = "剧本杀 · 主持台 · " + code;
+  const hashKey = (new URLSearchParams(location.hash.slice(1)).get("k") || "").trim();
+  const key = hashKey || store.get("hostKey:" + code) || "";
+
+  try { Object.assign(S, await connect()); } catch (e) { connectError(e); return; }
+
+  // Am I a host of this room? If not, claim it with the key from the host link.
+  const mine = ref(S.db, "rooms/" + code + "/hosts/" + S.uid);
+  let isHost = false;
+  try { isHost = (await get(mine)).exists(); } catch (e) {}
+  if (!isHost && key) {
+    try { await set(mine, key); isHost = true; } catch (e) {}
+  }
+  if (!isHost) {
+    $("conn").hidden = true;
+    notice([strong("这不是有效的主持人链接。"), " 请用开房间时得到的主持人链接打开。玩家请改用房号加入。"]);
+    return;
+  }
+  store.set("hostKey:" + code, key);
+  if (hashKey) history.replaceState(null, "", location.pathname + location.search); // keep the key out of the address bar
+
+  const playerLink = siteUrl("play.html") + "?r=" + code;
+  $("codeBig").textContent = code;
+  $("playerLink").value = playerLink;
+  $("hostLink").value = siteUrl("host.html") + "?r=" + code + "#k=" + key;
+  try {
+    const qr = qrcode(0, "M"); qr.addData(playerLink); qr.make();
+    $("qr").innerHTML = qr.createImgTag(6, 0);
+    $("qr").querySelector("img").alt = "玩家加入二维码";
+  } catch (e) { $("qr").hidden = true; }
+  $("hostUi").hidden = false;
+
+  onValue(ref(S.db, "rooms/" + code + "/state"), (snap) => {
+    const d = snap.val() || {};
+    S.act = typeof d.act === "number" ? d.act : 1;
+    S.title = typeof d.title === "string" ? d.title : "";
+    prevRead = null; // new act: don't announce players as "fresh"
+    onPlayers(S.players);
+  });
+  onValue(ref(S.db, "rooms/" + code + "/players"), (snap) => {
+    if (!playersLoaded) { playersLoaded = true; prevRead = null; }
+    onPlayers(snap.val());
+  });
+  onValue(ref(S.db, "rooms/" + code + "/presence"), (snap) => { S.presence = snap.val() || {}; render(); });
+  onValue(ref(S.db, ".info/connected"), (snap) => { S.connected = snap.val() === true; render(); });
+}
+main();
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "secrets": {
+      "$code": {
+        ".read": false,
+        ".write": "auth != null && !data.exists() && $code.matches(/^[A-Z0-9]{5}$/) && newData.isString() && newData.val().length >= 24 && newData.val().length <= 64"
+      }
+    },
+
+    "rooms": {
+      "$code": {
+        "hosts": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid && newData.val() === root.child('secrets').child($code).val()"
+          }
+        },
+
+        "state": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('rooms').child($code).child('hosts').child(auth.uid).exists()",
+          ".validate": "newData.hasChildren(['act', 'title', 'updatedAt'])",
+          "act": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 999" },
+          "title": { ".validate": "newData.isString() && newData.val().length <= 30" },
+          "updatedAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+
+        "players": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && root.child('secrets').child($code).exists() && (auth.uid === $uid || root.child('rooms').child($code).child('hosts').child(auth.uid).exists())",
+            ".validate": "newData.hasChildren(['name', 'readAct', 'readAt', 'joinedAt'])",
+            "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20" },
+            "readAct": { ".validate": "newData.isNumber()" },
+            "readAt": { ".validate": "newData.isNumber()" },
+            "joinedAt": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        "presence": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('secrets').child($code).exists()",
+            ".validate": "newData.isBoolean()"
+          }
+        }
+      }
+    }
+  }
+}

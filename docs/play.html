@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>剧本杀阅读铃</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow" id="eyebrow">剧本杀 · 阅读铃</div>
+      <h1 id="actHeading">第 1 幕</h1>
+      <div class="act-title" id="actTitle"></div>
+    </div>
+    <span class="conn" id="conn">连线中</span>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <div class="panel" id="main">
+    <div class="field">
+      <label for="charName">你的角色名称</label>
+      <input type="text" id="charName" maxlength="20" placeholder="例如：管家 老陈" autocomplete="off">
+    </div>
+    <div class="bell-area">
+      <button type="button" class="bell" id="bell" disabled>我读完了</button>
+      <div class="hint" id="bellHint">读完这一幕的剧本后按下，主持人会立刻收到。</div>
+      <button type="button" class="link-btn" id="undoBtn" hidden>按错了，改回阅读中</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module">
+import { $, toast, hhmm, store, roomFromUrl, connect, connectError, notice, strong } from "./app.js";
+import { ref, get, set, onValue, onDisconnect } from "./vendor/lib.js";
+
+const code = roomFromUrl();
+const S = { db: null, uid: null, act: 1, title: "", me: null, connected: false, busy: false, ready: false, removed: false };
+
+function render() {
+  $("actHeading").textContent = "第 " + S.act + " 幕";
+  $("actTitle").textContent = S.title || "";
+  const c = $("conn");
+  c.textContent = S.connected ? "已连线" : "重新连线中…";
+  c.classList.toggle("on", S.connected);
+  const done = !!(S.me && S.me.readAct === S.act);
+  const bell = $("bell");
+  bell.classList.toggle("done", done);
+  bell.classList.toggle("off", !S.connected && !done);
+  bell.textContent = "";
+  if (done) {
+    bell.append("已通知主持人");
+    const s = document.createElement("small");
+    s.textContent = "第 " + S.act + " 幕 · " + hhmm(S.me.readAt);
+    bell.append(s);
+  } else bell.append("我读完了");
+  bell.disabled = done || !S.ready || S.busy;
+  $("undoBtn").hidden = !done;
+  $("bellHint").textContent = done
+    ? "请等待主持人开始下一幕。新的一幕开始时，按钮会自动恢复。"
+    : "读完这一幕的剧本后按下，主持人会立刻收到。";
+}
+
+async function writeMe(patch) {
+  const base = S.me
+    ? { name: S.me.name, readAct: S.me.readAct || 0, readAt: S.me.readAt || 0, joinedAt: S.me.joinedAt || Date.now() }
+    : { name: "", readAct: 0, readAt: 0, joinedAt: Date.now() };
+  const next = Object.assign(base, patch);
+  if (!next.name) return;
+  await set(ref(S.db, "rooms/" + code + "/players/" + S.uid), next);
+}
+
+let nameTimer = null;
+$("charName").addEventListener("input", () => {
+  store.set("charName", $("charName").value);
+  if (!S.ready) return;
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => {
+    const name = $("charName").value.trim();
+    if (name) writeMe({ name }).catch(() => toast("名字没存上，请再试一次"));
+  }, 700);
+});
+
+$("bell").addEventListener("click", async () => {
+  const name = $("charName").value.trim();
+  if (!name) { $("charName").focus(); toast("先填上你的角色名称"); return; }
+  clearTimeout(nameTimer);
+  S.busy = true; render();
+  try {
+    await writeMe({ name, readAct: S.act, readAt: Date.now() });
+    if (navigator.vibrate) navigator.vibrate(40);
+  } catch (e) { toast("送出失败，请再按一次"); }
+  S.busy = false; render();
+});
+
+$("undoBtn").addEventListener("click", () => {
+  writeMe({ readAct: 0, readAt: 0 }).catch(() => toast("送出失败"));
+});
+
+async function main() {
+  if (!code) {
+    $("main").hidden = true;
+    const a = document.createElement("a"); a.href = "index.html"; a.textContent = "回首页输入房号";
+    notice([strong("找不到房号。"), " 请扫主持人的二维码，或", a, "。"]);
+    $("conn").hidden = true;
+    return;
+  }
+  $("eyebrow").textContent = "剧本杀 · 房间 " + code;
+  $("charName").value = store.get("charName") || "";
+  render();
+
+  try { Object.assign(S, await connect()); } catch (e) { connectError(e); return; }
+
+  // room exists? (state is readable by any signed-in user)
+  const first = await get(ref(S.db, "rooms/" + code + "/state")).catch(() => null);
+  if (!first || !first.exists()) {
+    $("main").hidden = true; $("conn").hidden = true;
+    notice([strong("房间 " + code + " 不存在。"), " 请向主持人确认房号。"]);
+    return;
+  }
+
+  let lastAct = null;
+  onValue(ref(S.db, "rooms/" + code + "/state"), (snap) => {
+    const d = snap.val() || {};
+    S.act = typeof d.act === "number" ? d.act : 1;
+    S.title = typeof d.title === "string" ? d.title : "";
+    if (lastAct !== null && S.act !== lastAct) {
+      toast("新的一幕开始了：第 " + S.act + " 幕");
+      if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
+    }
+    lastAct = S.act;
+    render();
+  });
+
+  let hadMe = false;
+  onValue(ref(S.db, "rooms/" + code + "/players/" + S.uid), (snap) => {
+    S.me = snap.exists() ? snap.val() : null;
+    if (S.me && !$("charName").value) $("charName").value = S.me.name;
+    if (hadMe && !S.me) toast("主持人把你移出了名单，按按钮可以重新加入");
+    hadMe = !!S.me;
+    S.ready = true;
+    render();
+  });
+
+  const presence = ref(S.db, "rooms/" + code + "/presence/" + S.uid);
+  onValue(ref(S.db, ".info/connected"), (snap) => {
+    S.connected = snap.val() === true;
+    if (S.connected) {
+      onDisconnect(presence).remove().then(() => set(presence, true)).catch(() => {});
+    }
+    render();
+  });
+
+  // show up on the host's list as soon as the name is known
+  const name = $("charName").value.trim();
+  if (name) {
+    const existing = await get(ref(S.db, "rooms/" + code + "/players/" + S.uid)).catch(() => null);
+    if (!existing || !existing.exists()) writeMe({ name }).catch(() => {});
+  }
+}
+main();
+</script>
+</body>
+</html>

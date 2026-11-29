@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>剧本杀阅读铃</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">剧本杀 · 阅读铃</div>
+      <h1>读完了，按一下</h1>
+      <div class="act-title">玩家读完剧本按「我读完了」，主持人马上知道谁还在读。</div>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <form class="panel" id="joinForm">
+    <div class="field">
+      <label for="code">我是玩家：输入主持人给的房号</label>
+      <input type="text" id="code" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="例如：K7Q2M" style="text-transform:uppercase;letter-spacing:.2em">
+    </div>
+    <button type="submit" class="btn btn-wax">加入房间</button>
+  </form>
+
+  <div class="divider">或者</div>
+
+  <div class="panel">
+    <div class="lead">我是主持人：开一个新房间，会拿到房号和给玩家扫的二维码。</div>
+    <button type="button" class="btn btn-ghost" id="createBtn">开新房间</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module">
+import { $, toast, connect, connectError, isConfigured, notice, strong, CODE_RE, store } from "./app.js";
+import { ref, set } from "./vendor/lib.js";
+
+$("joinForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const code = $("code").value.toUpperCase().replace(/\s/g, "");
+  if (!CODE_RE.test(code)) { toast("房号是 5 个字母或数字"); $("code").focus(); return; }
+  location.href = "play.html?r=" + code;
+});
+
+const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L to avoid misreading
+function randomCode() {
+  const b = crypto.getRandomValues(new Uint8Array(5));
+  return Array.from(b, (x) => ALPHA[x % ALPHA.length]).join("");
+}
+function randomKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+if (!isConfigured()) notice([strong("网站还没设置好。"), " 主持人需要先把 Firebase 设置填进 firebase-config.js，详见 repo 里的说明。"]);
+
+$("createBtn").addEventListener("click", async () => {
+  const btn = $("createBtn");
+  btn.disabled = true; btn.textContent = "正在开房间…";
+  try {
+    const { db, uid } = await connect();
+    const key = randomKey();
+    let code = null;
+    for (let i = 0; i < 5 && !code; i++) {
+      const c = randomCode();
+      try { await set(ref(db, "secrets/" + c), key); code = c; } catch (e) { /* code taken, try another */ }
+    }
+    if (!code) throw new Error("no code");
+    await set(ref(db, "rooms/" + code + "/hosts/" + uid), key);
+    await set(ref(db, "rooms/" + code + "/state"), { act: 1, title: "", updatedAt: Date.now() });
+    store.set("hostKey:" + code, key);
+    location.href = "host.html?r=" + code + "#k=" + key;
+  } catch (e) {
+    connectError(e);
+    if (e && e.message === "no code") toast("开房间失败，请再试一次");
+    btn.disabled = false; btn.textContent = "开新房间";
+  }
+});
+</script>
+</body>
+</html>
