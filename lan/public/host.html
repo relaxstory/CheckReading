@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>閱讀鈴主持台</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@900&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">劇本殺 · 主持台</div>
+      <h1 id="actHeading">第 1 幕</h1>
+      <div class="act-title" id="actTitle"></div>
+    </div>
+    <span class="conn" id="conn" hidden>連線中</span>
+  </header>
+
+  <!-- PIN gate -->
+  <form class="panel" id="pinForm">
+    <div class="field">
+      <label for="pin">主持人 PIN 碼（顯示在啟動伺服器的視窗裡）</label>
+      <input id="pin" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="4 位數字">
+    </div>
+    <button type="submit" class="btn btn-wax">進入主持台</button>
+    <div class="small" id="pinErr" hidden>PIN 碼不對，請看伺服器視窗上顯示的數字。</div>
+  </form>
+
+  <div id="hostUi" hidden style="display:flex;flex-direction:column;gap:20px">
+    <div class="panel">
+      <div class="tally">
+        <div class="num" id="tallyNum">0<span> / 0</span></div>
+        <div id="tallyText" class="hint" style="text-align:right">等待玩家加入</div>
+      </div>
+      <div class="bar"><i id="tallyBar"></i></div>
+      <ul class="roster" id="roster"></ul>
+    </div>
+
+    <div class="panel">
+      <div class="field">
+        <label for="nextTitle">下一幕的標題（選填）</label>
+        <input type="text" id="nextTitle" maxlength="30" placeholder="例如：午夜的書房">
+      </div>
+      <button type="button" class="btn btn-wax" id="resetBtn">新的一幕：重置狀態</button>
+      <div class="confirm" id="confirmBox" hidden>
+        <div>進入 <strong id="confirmAct">第 2 幕</strong>，所有玩家會回到「閱讀中」。</div>
+        <div class="row">
+          <button type="button" class="btn btn-wax" id="confirmYes">確定，開始新的一幕</button>
+          <button type="button" class="btn btn-ghost" id="confirmNo">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="small">玩家連同一個 Wi-Fi，用手機打開：</div>
+      <div class="urls" id="urls">讀取中…</div>
+      <div class="row">
+        <button type="button" class="btn btn-ghost" id="newGameBtn">換新劇本：清空名單，從第 1 幕開始</button>
+      </div>
+      <div class="confirm" id="newGameBox" hidden>
+        <div>所有玩家都會從名單移除，回到第 1 幕。</div>
+        <div class="row">
+          <button type="button" class="btn btn-wax" id="newGameYes">確定清空</button>
+          <button type="button" class="btn btn-ghost" id="newGameNo">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+  let pin = ls.get("hostPin") || "";
+  let snap = { act: 1, title: "", players: [] };
+  let prevRead = null, connected = false, es = null;
+
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600); }
+  function hhmm(ms) { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+  function post(url, body) { return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ pin }, body)) }); }
+
+  // chime: browsers only allow sound after a tap, the PIN submit counts
+  let audio = null;
+  function unlockAudio() { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume && audio.resume(); } catch (e) {} }
+  document.addEventListener("pointerdown", unlockAudio);
+  function chime() {
+    if (!audio) return;
+    try {
+      const t = audio.currentTime;
+      [880, 1320].forEach((f, i) => {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.frequency.value = f; o.type = "sine";
+        g.gain.setValueAtTime(0.0001, t + i * 0.12);
+        g.gain.exponentialRampToValueAtTime(0.2, t + i * 0.12 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.6);
+        o.connect(g).connect(audio.destination); o.start(t + i * 0.12); o.stop(t + i * 0.12 + 0.65);
+      });
+    } catch (e) {}
+  }
+
+  function render(freshIds) {
+    $("actHeading").textContent = "第 " + snap.act + " 幕";
+    $("actTitle").textContent = snap.title || "";
+    const c = $("conn"); c.textContent = connected ? "已連線" : "重新連線中…"; c.classList.toggle("on", connected);
+    const list = [...snap.players].sort((a, b) => a.joinedAt - b.joinedAt);
+    const readCount = list.filter((p) => p.readAct === snap.act).length;
+    const total = list.length;
+    $("tallyNum").textContent = ""; $("tallyNum").append(String(readCount), el("span", " / " + total));
+    $("tallyBar").style.width = total ? (readCount / total * 100) + "%" : "0";
+    const tt = $("tallyText"); tt.className = "hint";
+    if (!total) tt.textContent = "等待玩家加入";
+    else if (readCount === total) { tt.textContent = "全員讀完了"; tt.className = "hint all-done"; }
+    else tt.textContent = "還有 " + (total - readCount) + " 位在閱讀";
+    const ul = $("roster"); ul.textContent = "";
+    if (!total) ul.append(el("li", "玩家打開下方的網址、填上角色名稱後，就會出現在這裡。", "empty"));
+    for (const p of list) {
+      const li = el("li"); if (freshIds && freshIds.has(p.id)) li.classList.add("fresh");
+      const dot = el("span", null, "dot" + (p.online ? " on" : "")); dot.title = p.online ? "在線上" : "離線";
+      const isRead = p.readAct === snap.act;
+      const chip = el("span", isRead ? "已讀完 " + hhmm(p.readAt) : "閱讀中", "chip " + (isRead ? "read" : "reading"));
+      const x = el("button", "×", "x"); x.type = "button"; x.title = "從名單移除"; x.setAttribute("aria-label", "移除 " + p.name);
+      x.onclick = () => post("/api/remove", { id: p.id }).then(() => toast("已移除 " + p.name)).catch(() => toast("無法移除"));
+      li.append(dot, el("div", p.name, "who"), chip, x); ul.append(li);
+    }
+    $("confirmAct").textContent = "第 " + (snap.act + 1) + " 幕";
+  }
+
+  function start() {
+    $("pinForm").hidden = true; $("hostUi").hidden = false; $("conn").hidden = false;
+    fetch("/api/info").then((r) => r.json()).then((d) => { $("urls").textContent = (d.urls && d.urls.length ? d.urls : [location.origin]).join("\n"); }).catch(() => { $("urls").textContent = location.origin; });
+    es = new EventSource("/events?role=host&pin=" + encodeURIComponent(pin));
+    es.onopen = () => { connected = true; render(); };
+    es.onmessage = (ev) => {
+      try { snap = JSON.parse(ev.data); } catch (e) { return; }
+      const nowRead = new Set(snap.players.filter((p) => p.readAct === snap.act).map((p) => p.id + ":" + p.readAct));
+      const fresh = new Set();
+      if (prevRead) {
+        for (const p of snap.players) {
+          if (p.readAct === snap.act && !prevRead.has(p.id + ":" + p.readAct)) fresh.add(p.id);
+        }
+        if (fresh.size) {
+          const names = snap.players.filter((p) => fresh.has(p.id)).map((p) => p.name);
+          const all = snap.players.length && snap.players.every((p) => p.readAct === snap.act);
+          toast(names.join("、") + " 讀完了" + (all ? "，全員到齊" : ""));
+          chime();
+        }
+      }
+      prevRead = nowRead;
+      connected = true; render(fresh);
+    };
+    es.onerror = () => { connected = false; render(); };
+  }
+
+  async function tryPin(p) {
+    try {
+      const r = await fetch("/api/checkpin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: p }) });
+      return r.ok;
+    } catch (e) { return false; }
+  }
+
+  $("pinForm").addEventListener("submit", async (e) => {
+    e.preventDefault(); unlockAudio();
+    const p = $("pin").value.trim();
+    if (await tryPin(p)) { pin = p; ls.set("hostPin", p); $("pinErr").hidden = true; start(); }
+    else $("pinErr").hidden = false;
+  });
+
+  $("resetBtn").onclick = () => { $("confirmBox").hidden = false; $("resetBtn").hidden = true; };
+  $("confirmNo").onclick = () => { $("confirmBox").hidden = true; $("resetBtn").hidden = false; };
+  $("confirmYes").onclick = async () => {
+    $("confirmYes").disabled = true;
+    try {
+      const r = await post("/api/reset", { title: $("nextTitle").value.trim() });
+      const d = await r.json();
+      if (!r.ok) throw new Error();
+      $("nextTitle").value = "";
+      toast("第 " + d.act + " 幕開始，所有人已重置");
+    } catch (e) { toast("重置失敗，請再試一次"); }
+    $("confirmYes").disabled = false; $("confirmBox").hidden = true; $("resetBtn").hidden = false;
+  };
+
+  $("newGameBtn").onclick = () => { $("newGameBox").hidden = false; $("newGameBtn").hidden = true; };
+  $("newGameNo").onclick = () => { $("newGameBox").hidden = true; $("newGameBtn").hidden = false; };
+  $("newGameYes").onclick = async () => {
+    try { const r = await post("/api/newgame", {}); if (!r.ok) throw new Error(); toast("已清空，從第 1 幕開始"); }
+    catch (e) { toast("清空失敗"); }
+    $("newGameBox").hidden = true; $("newGameBtn").hidden = false;
+  };
+
+  render();
+  if (pin) tryPin(pin).then((ok) => { if (ok) start(); else $("pin").focus(); });
+})();
+</script>
+</body>
+</html>

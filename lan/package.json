@@ -1,0 +1,8 @@
+{
+  "name": "jubensha-reading-bell",
+  "version": "1.0.0",
+  "private": true,
+  "description": "劇本殺閱讀鈴（區網版）",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

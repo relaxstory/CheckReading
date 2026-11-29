@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>劇本殺閱讀鈴</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@900&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">劇本殺 · 閱讀鈴</div>
+      <h1 id="actHeading">第 1 幕</h1>
+      <div class="act-title" id="actTitle"></div>
+    </div>
+    <span class="conn" id="conn">連線中</span>
+  </header>
+
+  <div class="panel">
+    <div class="field">
+      <label for="charName">你的角色名稱</label>
+      <input type="text" id="charName" maxlength="20" placeholder="例如：管家 老陳" autocomplete="off">
+    </div>
+    <div class="bell-area">
+      <button type="button" class="bell" id="bell">我讀完了</button>
+      <div class="hint" id="bellHint">讀完這一幕的劇本後按下，主持人會立刻收到。</div>
+      <button type="button" class="link-btn" id="undoBtn" hidden>按錯了，改回閱讀中</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+  let myId = ls.get("playerId");
+  if (!myId || !/^[A-Za-z0-9_-]{8,64}$/.test(myId)) {
+    myId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+    ls.set("playerId", myId);
+  }
+  $("charName").value = ls.get("charName") || "";
+
+  let snap = { act: 1, title: "", players: [] };
+  let connected = false, lastAct = null, busy = false;
+
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600); }
+  function hhmm(ms) { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+  function post(url, body) { return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+
+  function me() { return snap.players.find((p) => p.id === myId) || null; }
+
+  function render() {
+    $("actHeading").textContent = "第 " + snap.act + " 幕";
+    $("actTitle").textContent = snap.title || "";
+    const c = $("conn"); c.textContent = connected ? "已連線" : "重新連線中…"; c.classList.toggle("on", connected);
+    const m = me();
+    const done = !!(m && m.readAct === snap.act);
+    const bell = $("bell");
+    bell.classList.toggle("done", done);
+    bell.classList.toggle("off", !connected && !done);
+    bell.textContent = "";
+    if (done) { bell.append("已通知主持人"); const s = document.createElement("small"); s.textContent = "第 " + snap.act + " 幕 · " + hhmm(m.readAt); bell.append(s); }
+    else bell.append("我讀完了");
+    bell.disabled = done || !connected || busy;
+    $("undoBtn").hidden = !done;
+    $("bellHint").textContent = done ? "請等待主持人開始下一幕。新的一幕開始時，按鈕會自動恢復。" : "讀完這一幕的劇本後按下，主持人會立刻收到。";
+  }
+
+  async function join() {
+    const name = $("charName").value.trim();
+    if (!name) return false;
+    const r = await post("/api/join", { id: myId, name });
+    return r.ok;
+  }
+
+  let nameTimer = null;
+  $("charName").addEventListener("input", () => {
+    ls.set("charName", $("charName").value);
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => { join().catch(() => {}); }, 600);
+  });
+
+  $("bell").addEventListener("click", async () => {
+    const name = $("charName").value.trim();
+    if (!name) { $("charName").focus(); toast("先填上你的角色名稱"); return; }
+    busy = true; render();
+    try {
+      clearTimeout(nameTimer);
+      if (!(await join())) throw new Error();
+      const r = await post("/api/read", { id: myId, read: true });
+      if (!r.ok) throw new Error();
+      if (navigator.vibrate) navigator.vibrate(40);
+    } catch (e) { toast("送出失敗，請再按一次"); }
+    busy = false; render();
+  });
+
+  $("undoBtn").addEventListener("click", () => { post("/api/read", { id: myId, read: false }).catch(() => toast("送出失敗")); });
+
+  function connect() {
+    const es = new EventSource("/events?role=player&id=" + encodeURIComponent(myId));
+    es.onopen = () => { connected = true; render(); if ($("charName").value.trim() && !me()) join().catch(() => {}); };
+    es.onmessage = (ev) => {
+      try { snap = JSON.parse(ev.data); } catch (e) { return; }
+      if (lastAct !== null && snap.act !== lastAct) { toast("新的一幕開始了：第 " + snap.act + " 幕"); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); }
+      lastAct = snap.act;
+      const m = me();
+      if (m && !$("charName").value) $("charName").value = m.name;
+      connected = true; render();
+    };
+    es.onerror = () => { connected = false; render(); }; // EventSource reconnects by itself
+  }
+
+  render();
+  connect();
+})();
+</script>
+</body>
+</html>
