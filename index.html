@@ -1,0 +1,384 @@
+<title>劇本殺閱讀鈴</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;900&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+/* Layout: one narrow column like a script booklet; player view = one big bell button, host view = roster of sealed envelopes */
+:root {
+  --ink: #1a1620;        /* ground: candlelit study */
+  --ink-2: #241e2c;      /* raised surface */
+  --line: #3a3144;
+  --paper: #efe6d4;      /* text, parchment */
+  --muted: #a89caf;
+  --wax: #b8453a;        /* sealing-wax red, accent */
+  --brass: #d2a85a;      /* secondary, brass */
+  --ok: #7fb38a;
+  --f-display: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  --f-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { min-height: 100%; }
+body {
+  background: radial-gradient(120% 70% at 50% -10%, #2e2338 0%, var(--ink) 60%) fixed, var(--ink);
+  color: var(--paper);
+  font-family: var(--f-body);
+  font-size: 16px;
+  line-height: 1.6;
+}
+.wrap {
+  max-width: 560px; margin: 0 auto;
+  padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 20px;
+}
+header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.eyebrow { font-size: 12px; letter-spacing: .2em; color: var(--brass); }
+h1 { font-family: var(--f-display); font-weight: 900; font-size: 30px; line-height: 1.2; margin: 2px 0 0; text-wrap: balance; }
+.act-title { color: var(--muted); font-size: 15px; margin-top: 4px; min-height: 1.6em; }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--ink-2); }
+.seg button {
+  font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0;
+  padding: 6px 14px; border-radius: 999px; cursor: pointer;
+}
+.seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); font-weight: 700; }
+
+.panel { background: var(--ink-2); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+label { font-size: 13px; color: var(--muted); letter-spacing: .05em; }
+input[type="text"] {
+  font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; width: 100%; box-sizing: border-box;
+}
+input[type="text"]:focus-visible, button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+
+/* Player bell */
+.bell-area { display: flex; flex-direction: column; align-items: center; gap: 14px; padding-block: 12px; }
+.bell {
+  width: min(240px, 70vw); aspect-ratio: 1; max-width: 100%; border-radius: 50%;
+  border: 0; cursor: pointer; color: #fff7ec;
+  background: radial-gradient(circle at 35% 30%, #d6645a, var(--wax) 55%, #7d2a24);
+  box-shadow: 0 10px 0 #5c1f1a, 0 18px 40px rgba(0,0,0,.45), inset 0 -6px 18px rgba(0,0,0,.25);
+  font-family: var(--f-display); font-weight: 900; font-size: 32px; letter-spacing: .08em;
+  transition: transform .08s, box-shadow .08s;
+}
+.bell:active:not(:disabled) { transform: translateY(6px); box-shadow: 0 4px 0 #5c1f1a, 0 10px 24px rgba(0,0,0,.45); }
+.bell:disabled { cursor: default; }
+.bell.done {
+  background: radial-gradient(circle at 35% 30%, #3f4a3f, #2a332b 60%, #1d241e);
+  box-shadow: 0 4px 0 #141a15, inset 0 0 0 2px var(--ok);
+  color: var(--ok); font-size: 24px;
+}
+.bell small { display: block; font-family: var(--f-body); font-weight: 500; font-size: 14px; letter-spacing: 0; margin-top: 6px; opacity: .85; }
+.hint { color: var(--muted); font-size: 14px; text-align: center; max-width: 34ch; }
+.link-btn { font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; text-decoration: underline; cursor: pointer; padding: 4px; }
+
+/* Host */
+.tally { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tally .num { font-family: var(--f-display); font-weight: 900; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.tally .num span { color: var(--muted); font-size: 24px; }
+.bar { height: 8px; border-radius: 999px; background: var(--ink); overflow: hidden; border: 1px solid var(--line); }
+.bar i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s; }
+.all-done { color: var(--ok); font-weight: 700; }
+
+.roster { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.roster li {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; background: var(--ink); border: 1px solid var(--line);
+}
+.roster li.fresh { animation: flash 1.6s ease-out; }
+@keyframes flash { from { border-color: var(--ok); box-shadow: 0 0 0 3px rgba(127,179,138,.35); } to { border-color: var(--line); box-shadow: none; } }
+.who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.who small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.chip { font-size: 13px; padding: 2px 10px; border-radius: 999px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chip.read { background: rgba(127,179,138,.15); color: var(--ok); border: 1px solid rgba(127,179,138,.4); }
+.chip.reading { background: rgba(210,168,90,.1); color: var(--brass); border: 1px solid rgba(210,168,90,.35); }
+.x { font: inherit; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.x:hover { color: var(--paper); }
+.empty { color: var(--muted); font-size: 14px; text-align: center; padding: 16px 8px; border: 1px dashed var(--line); border-radius: 10px; }
+
+.btn {
+  font: inherit; font-weight: 700; border-radius: 10px; padding: 12px 16px; cursor: pointer; border: 1px solid transparent;
+}
+.btn-wax { background: var(--wax); color: #fff7ec; }
+.btn-wax:hover { filter: brightness(1.08); }
+.btn-ghost { background: none; color: var(--paper); border-color: var(--line); }
+.btn:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; }
+.row > * { flex: 1 1 auto; }
+.confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--wax); background: rgba(184,69,58,.08); }
+
+.notice { font-size: 14px; color: var(--muted); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--ink-2); }
+.notice strong { color: var(--paper); }
+
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 999px; font-weight: 700;
+  transition: opacity .25s, transform .25s; pointer-events: none; max-width: calc(100% - 32px); text-align: center;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">劇本殺 · 閱讀鈴</div>
+      <h1 id="actHeading">第 1 幕</h1>
+      <div class="act-title" id="actTitle"></div>
+    </div>
+    <div class="seg" id="modeSeg" hidden>
+      <button type="button" id="modePlayer" aria-pressed="false">玩家</button>
+      <button type="button" id="modeHost" aria-pressed="false">主持人</button>
+    </div>
+  </header>
+
+  <div class="notice" id="status">正在連線…</div>
+
+  <!-- Player view -->
+  <section id="playerView" hidden>
+    <div class="panel">
+      <div class="field">
+        <label for="charName">你的角色名稱</label>
+        <input type="text" id="charName" maxlength="20" placeholder="例如：管家 老陳" autocomplete="off">
+      </div>
+      <div class="bell-area">
+        <button type="button" class="bell" id="bell">我讀完了</button>
+        <div class="hint" id="bellHint">讀完這一幕的劇本後按下，主持人會立刻收到。</div>
+        <button type="button" class="link-btn" id="undoBtn" hidden>按錯了，改回閱讀中</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Host view -->
+  <section id="hostView" hidden>
+    <div class="panel">
+      <div class="tally">
+        <div class="num" id="tallyNum">0<span> / 0</span></div>
+        <div id="tallyText" class="hint" style="text-align:right">等待玩家加入</div>
+      </div>
+      <div class="bar"><i id="tallyBar"></i></div>
+      <ul class="roster" id="roster"></ul>
+    </div>
+
+    <div class="panel">
+      <div class="field">
+        <label for="nextTitle">下一幕的標題（選填）</label>
+        <input type="text" id="nextTitle" maxlength="30" placeholder="例如：午夜的書房">
+      </div>
+      <button type="button" class="btn btn-wax" id="resetBtn">新的一幕：重置狀態</button>
+      <div class="confirm" id="confirmBox" hidden>
+        <div>進入 <strong id="confirmAct">第 2 幕</strong>，所有玩家會回到「閱讀中」。</div>
+        <div class="row">
+          <button type="button" class="btn btn-wax" id="confirmYes">確定，開始新的一幕</button>
+          <button type="button" class="btn btn-ghost" id="confirmNo">取消</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const state = { db: null, user: null, uid: null, isHost: false, mode: null, act: 1, title: "", players: [], me: null, canWrite: true, prevRead: new Set(), firstPlayers: true };
+
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+  function status(html) { const s = $("status"); if (html == null) { s.hidden = true; return; } s.hidden = false; s.textContent = ""; s.append(...html); }
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function strong(t) { return el("strong", t); }
+  function hhmm(ms) { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+
+  // Short chime for the host, only after the host has interacted with the page.
+  let audio = null;
+  document.addEventListener("pointerdown", () => { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }, { once: true });
+  function chime() {
+    if (!audio) return;
+    try {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; o.type = "sine";
+      g.gain.setValueAtTime(0.0001, audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.2, audio.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.6);
+      o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.65);
+    } catch (e) {}
+  }
+
+  function setMode(mode) {
+    state.mode = mode;
+    $("modePlayer").setAttribute("aria-pressed", mode === "player");
+    $("modeHost").setAttribute("aria-pressed", mode === "host");
+    $("playerView").hidden = mode !== "player";
+    $("hostView").hidden = mode !== "host";
+    try { localStorage.setItem("mode", mode); } catch (e) {}
+    render();
+  }
+
+  function render() {
+    $("actHeading").textContent = "第 " + state.act + " 幕";
+    $("actTitle").textContent = state.title || "";
+
+    // Player
+    const me = state.me;
+    const done = !!(me && me.readAct === state.act);
+    const bell = $("bell");
+    bell.classList.toggle("done", done);
+    bell.textContent = "";
+    if (done) { bell.append("已通知主持人"); bell.append(el("small", "第 " + state.act + " 幕 · " + hhmm(me.readAt))); }
+    else bell.append("我讀完了");
+    bell.disabled = done || !state.uid || !state.canWrite;
+    $("undoBtn").hidden = !done;
+    $("bellHint").textContent = done ? "請等待主持人開始下一幕。新的一幕開始時，按鈕會自動恢復。" : "讀完這一幕的劇本後按下，主持人會立刻收到。";
+
+    // Host
+    const list = [...state.players].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+    const readCount = list.filter((p) => p.readAct === state.act).length;
+    const total = list.length;
+    $("tallyNum").textContent = ""; $("tallyNum").append(String(readCount), el("span", " / " + total));
+    $("tallyBar").style.width = total ? (readCount / total * 100) + "%" : "0";
+    const tt = $("tallyText"); tt.className = "hint";
+    if (!total) tt.textContent = "等待玩家加入";
+    else if (readCount === total) { tt.textContent = "全員讀完了"; tt.className = "hint all-done"; }
+    else tt.textContent = "還有 " + (total - readCount) + " 位在閱讀";
+    const ul = $("roster"); ul.textContent = "";
+    if (!total) {
+      ul.append(el("li", "把這個頁面的連結分享給玩家。玩家打開後填上角色名稱，就會出現在這裡。", "empty"));
+    }
+    for (const p of list) {
+      const li = el("li"); if (p._fresh) li.classList.add("fresh");
+      const who = el("div", p.character || "未命名玩家", "who");
+      if (p.id === state.uid) who.append(el("small", "你"));
+      const isRead = p.readAct === state.act;
+      const chip = el("span", isRead ? "已讀完 " + hhmm(p.readAt) : "閱讀中", "chip " + (isRead ? "read" : "reading"));
+      const x = el("button", "×", "x"); x.type = "button"; x.title = "從名單移除"; x.setAttribute("aria-label", "移除 " + (p.character || "玩家"));
+      x.onclick = () => removePlayer(p);
+      li.append(who, chip, x); ul.append(li);
+    }
+    $("confirmAct").textContent = "第 " + (state.act + 1) + " 幕";
+  }
+
+  async function writeMe(patch) {
+    if (!state.db || !state.uid) return;
+    const ref = state.db.doc("players/" + state.uid);
+    const base = state.me ? { character: state.me.character || "", readAct: state.me.readAct || 0, readAt: state.me.readAt || 0, joinedAt: state.me.joinedAt || Date.now() } : { character: "", readAct: 0, readAt: 0, joinedAt: Date.now() };
+    const next = Object.assign(base, patch);
+    try { await ref.set(next); }
+    catch (e) {
+      if (e && e.code === "invalid_argument") { state.canWrite = false; showNoWrite(); render(); }
+      else toast("送出失敗，請再按一次");
+    }
+  }
+
+  function showNoWrite() {
+    status([strong("你目前只能檢視。"), " 請主持人在分享選單把你設為可以使用頁面（Contributor）或可編輯，再重新整理。"]);
+  }
+
+  let nameTimer = null;
+  $("charName").addEventListener("input", () => {
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => writeMe({ character: $("charName").value.trim() }), 600);
+    try { localStorage.setItem("charName", $("charName").value); } catch (e) {}
+  });
+
+  $("bell").addEventListener("click", async () => {
+    const name = $("charName").value.trim();
+    if (!name) { $("charName").focus(); toast("先填上你的角色名稱"); return; }
+    clearTimeout(nameTimer);
+    await writeMe({ character: name, readAct: state.act, readAt: Date.now() });
+  });
+  $("undoBtn").addEventListener("click", () => writeMe({ readAct: 0, readAt: 0 }));
+
+  $("resetBtn").addEventListener("click", () => { $("confirmBox").hidden = false; $("resetBtn").hidden = true; });
+  $("confirmNo").addEventListener("click", () => { $("confirmBox").hidden = true; $("resetBtn").hidden = false; });
+  $("confirmYes").addEventListener("click", async () => {
+    $("confirmYes").disabled = true;
+    const next = state.act + 1;
+    try {
+      await state.db.doc("game/state").set({ act: next, title: $("nextTitle").value.trim(), startedAt: Date.now() });
+      $("nextTitle").value = "";
+      toast("第 " + next + " 幕開始，所有人已重置");
+    } catch (e) { toast("重置失敗，請再試一次"); }
+    $("confirmYes").disabled = false; $("confirmBox").hidden = true; $("resetBtn").hidden = false;
+  });
+
+  async function removePlayer(p) {
+    try { await state.db.doc("players/" + p.id).delete(); toast("已移除 " + (p.character || "玩家")); }
+    catch (e) { toast("無法移除"); }
+  }
+
+  $("modePlayer").onclick = () => setMode("player");
+  $("modeHost").onclick = () => setMode("host");
+
+  try { const n = localStorage.getItem("charName"); if (n) $("charName").value = n; } catch (e) {}
+  setMode("player");
+  render();
+
+  (async function boot() {
+    const claude = window.claude;
+    if (!claude || !claude.use) { status([strong("無法連線。"), " 請在 claude.ai 開啟這個頁面。"]); return; }
+    const [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
+    if (!db) { status([strong("請先登入 claude.ai。"), " 登入後重新整理，就能按「我讀完了」。"]); return; }
+    state.db = db; state.user = user;
+    state.uid = user ? await user.id() : null;
+    state.isHost = user ? await user.isOwner() : false;
+    const canEdit = user ? await user.canEdit() : false;
+    const canData = user ? await user.can("data.write") : null;
+    if (canData === false) state.canWrite = false;
+
+    if (state.isHost || canEdit) $("modeSeg").hidden = false;
+    let saved = null; try { saved = localStorage.getItem("mode"); } catch (e) {}
+    setMode(state.isHost ? (saved || "host") : (canEdit && saved ? saved : "player"));
+
+    let loaded = false;
+    const timer = setTimeout(() => { if (!loaded) status([strong("連線較慢。"), " 資料還沒載入，請確認網路。"]); }, 10000);
+    const markLoaded = (snap) => {
+      if (snap.metadata.fromCache) return;
+      if (!loaded) { loaded = true; clearTimeout(timer); }
+      if (!state.canWrite) showNoWrite(); else if (!state.uid) status([strong("看不到你的帳號。"), " 請登入 claude.ai 後重新整理。"]); else status(null);
+    };
+
+    db.doc("game/state").onSnapshot((snap) => {
+      const d = snap.exists ? snap.data() : null;
+      const prev = state.act;
+      state.act = d && typeof d.act === "number" ? d.act : 1;
+      state.title = d && typeof d.title === "string" ? d.title : "";
+      if (state.mode === "player" && loaded && state.act !== prev) toast("新的一幕開始了：第 " + state.act + " 幕");
+      markLoaded(snap); render();
+    }, () => status([strong("連線中斷。"), " 請重新整理頁面。"]));
+
+    db.collection("players").onSnapshot((snap) => {
+      const players = [];
+      const nowRead = new Set();
+      for (const doc of snap.docs) {
+        const d = doc.data() || {};
+        const p = { id: doc.id, character: typeof d.character === "string" ? d.character.slice(0, 20) : "", readAct: Number(d.readAct) || 0, readAt: Number(d.readAt) || 0, joinedAt: Number(d.joinedAt) || 0 };
+        const key = p.id + ":" + p.readAct;
+        if (p.readAct === state.act) {
+          nowRead.add(key);
+          if (!state.firstPlayers && !state.prevRead.has(key) && p.id !== state.uid) {
+            p._fresh = true;
+            if (state.mode === "host") { toast((p.character || "一位玩家") + " 讀完了"); chime(); }
+          }
+        }
+        players.push(p);
+        if (p.id === state.uid) state.me = p;
+      }
+      if (!players.some((p) => p.id === state.uid)) state.me = null;
+      state.prevRead = nowRead; state.firstPlayers = false;
+      state.players = players;
+      if (state.me && state.me.character && !$("charName").value) $("charName").value = state.me.character;
+      markLoaded(snap); render();
+    }, () => status([strong("連線中斷。"), " 請重新整理頁面。"]));
+
+    // Register the player once their name is known so the host sees them before they finish reading.
+    const n = $("charName").value.trim();
+    if (state.uid && state.canWrite && n && state.mode === "player") setTimeout(() => { if (!state.me) writeMe({ character: n }); }, 1500);
+  })();
+})();
+</script>
